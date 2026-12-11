@@ -8,6 +8,7 @@ Free, keyless memecoin trenches research tools. Degen Desk is the data side of a
 - **Read-only market modes**: Jupiter quote with buy + sell-back round-trip loss, Raydium pools, Backpack markets and funding, tokenized stocks / RWA, Kalshi and Jupiter prediction markets, ORE mining, Metaplex agents.
 - **Telegram delivery**: posts the report to one approved Telegram group, channel, topic or DM through your own bot, with clean formatting and safe splitting.
 - **Optional Lighter perps** (`lighter.py`) and a **BTC autopilot for Lighter** (`autopilot/`) that run only on your own computer, with your own key, dry-run by default.
+- **The trading method** (`course/`): the full market-structure / smart-money course method behind every BTC and gold call (risk, structure, liquidity, order blocks, ranges, execution, setups, checklist), the desk's 12 hard rules from live calls, the stopped-call review method and the backtest.
 - **Optional perps bots on your own VPS**: live call auto-execution on Lighter (`calls/`), the BTC autopilot on **Arcus** (`arcus/`), and a PopDEX volume market maker (`popdex-mm/`), all practice mode by default.
 
 The hourly memecoin report is optional: the bot template ships with that routine off, and the perps tools work without it.
@@ -27,6 +28,18 @@ This installs to `/workspace/trenches` (set `TARGET=/some/dir` before `bash` to 
 Then add the X lists you want to track to `lists.txt`, one list ID per line (the number at the end of `https://x.com/i/lists/<id>`).
 
 Optional: report times default to Asia/Dubai. Set `DD_TZ` (for example `export DD_TZ=Asia/Kolkata`) and optionally `DD_TZ_LABEL` (for example `IST`) to change the timezone and the label printed after every time.
+
+## Install the Degen Desk skills (for any agent)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sheldonivish/degen-desk/main/install-desk-skills.sh | bash
+```
+
+Copies the 12 skills in `skills/` (calls with the course method and rules, Lighter perps and call auto-execution, VPS
+deploy, PopDEX market maker, Arcus autopilot, memecoin report / research / guardrails, Telegram delivery, getting started,
+skill map) into `/home/box/agent-data/workflows` (`SKILLS_DIR=...` to change). Existing skills are kept unless
+`DD_UPDATE=1` (then backed up and replaced). An agent that reads files directly can start from
+`skills/degen-desk-getting-started/SKILL.md`, `skills/degen-desk-skill-map/SKILL.md` and `course/README.md`.
 
 ## Optional: the clawd skill pack (all of clawd's skills)
 
@@ -53,9 +66,10 @@ curl -fsSL https://raw.githubusercontent.com/sheldonivish/degen-desk/main/instal
 - `lists.example.txt`: template for `lists.txt` (your X list IDs).
 - `install-skills.sh`, `clawd/build_pack.py`, `clawd/pack.tsv`: the clawd pack installer, adapter and money-moving flags. `clawd/consolidate.py`, `clawd/categories.tsv`: groups the pack into the 17 category router skills (category, purpose, needs and money flag per sub-skill). `skills/degen-desk-skill-map/SKILL.md`: the skill router it installs.
 - `autopilot/`: the optional BTC autopilot for Lighter (macOS launchd agent, dry-run by default). See [BTC autopilot](#btc-autopilot-for-lighter-optional-runs-on-your-mac) and [`autopilot/README.md`](autopilot/README.md).
-- `vps/`, `calls/`, `popdex-mm/`: VPS deploy kit, Lighter call auto-execution, PopDEX volume market maker (all practice/shadow by default).
+- `vps/`, `calls/`, `popdex-mm/`: VPS deploy kit, Lighter call auto-execution plus the armed-retest watcher (`calls/arms.py`), PopDEX volume market maker (all practice/shadow by default).
 - `arcus/`: BTC autopilot on Arcus perps (adapter, systemd template, runbook, backtest summaries; practice by default). See [`arcus/README.md`](arcus/README.md).
-- `skills/`: the bot's Degen Desk skills (reference copies), including `arcus-autopilot`.
+- `skills/`: the bot's Degen Desk skills, including `arcus-autopilot`; `install-desk-skills.sh` installs them.
+- `course/`: the trading method (`METHODOLOGY.md`), stopped-call review method, backtest report and pipeline. The desk's hard rules are `skills/btc-gold-setup-calls/RULES.md`.
 - `lighter.py`: Lighter perps (keyless reads, paper, gated orders). `lighter/install-local.sh` and `lighter/lt`: set it up for live trading on your own computer. `skills/lighter-perps/SKILL.md`: the bot's Lighter run book. See [Lighter perps](#lighter-perps-optional-gated).
 - Created on your machine and never committed: `calls.jsonl` (running call log, one row per post + CA), `dex_cache.json` (last good DexScreener lookup per CA, used only when DexScreener rate-limits), `runs/` (inputs and outputs of every run), `lists.txt`, `telegram/config.json`.
 
@@ -251,10 +265,11 @@ Secrets live only in chmod-600 env files on the server. Run one live copy per ac
 ## Auto-trade BTC / gold calls on Lighter (optional)
 
 `calls/`: `push_calls.py` delivers every posted call from the bot's call log to the server's inbox over SFTP (atomic
-files, acks, resends, ALERTs); `calls_exec.py` places it on Lighter: configured risk (2% default) floored to the lot, leverage
-and 4% total-risk caps, GTT entry split into two OTOCO halves (TP1 and TP2 runner) with reduce-only exchange stops, OKX to
+files, acks, resends, ALERTs); `calls_exec.py` places it on Lighter: configured risk (1% default) floored to the lot, leverage
+and total-risk caps (2% default, Arcus desk included), GTT entry split into two OTOCO halves (TP1 and TP2 runner) with reduce-only exchange stops, OKX to
 Lighter price offset, cancel on expiry, invalidation or TP1-first, stop moves, daily loss stop, drawdown pause, STOP file.
-Calls take priority over the autopilot (`calls/busy_BTC`). PRACTICE until `CALLS_LIVE=1`. See `calls/README.md`.
+Calls take priority over the autopilot (`calls/busy_BTC`). `arms.py` fires approved armed retests; armed fills exit on a 3m
+close back through the break (rule 8). PRACTICE until `CALLS_LIVE=1`. See `calls/README.md`.
 
 ## PopDEX volume market maker (optional)
 
@@ -262,7 +277,9 @@ Calls take priority over the autopilot (`calls/busy_BTC`). PRACTICE until `CALLS
 it doesn't earn it. Shadow first; then the owner signs `approveAgent` for a trade-only agent key (can't withdraw) through a
 generated page on gasless chain 2184; then one tiny test order; then live with a volume target and a run cost cap. Safe on
 an account you also trade: own DDMM-tagged orders only (ASCII clientOrderId), never cancel-all or reduce-only in one-way mode,
-fills from the exchange's order history, position reconcile and margin floor. See `popdex-mm/README.md`.
+fills from the exchange's order history, position reconcile and margin floor. v9 adds unwind-on-halt (a halt or pause never
+leaves a position open), inventory cap from max(ledger, exchange), trend guard and 429-tolerant polling, from a $2M run at
+about $17 per $100k. See `popdex-mm/README.md`.
 
 ## BTC autopilot on Arcus (optional)
 
@@ -272,10 +289,29 @@ pair (public key + signing key + wallet address + subaccount, kept in a chmod-60
 the oracle is deferred until the fill), dead-man switch only while a limit entry rests, 1% risk hard cap, −3% daily stop,
 −10% drawdown pause, and a combined risk ledger so it and a Lighter desk on the same signals stay under 2% total. Practice
 (`--dry-run`) until you install the live drop-in. Backtests with Arcus fees: the autopilot held up (OOS PF ~2.1, DD ~−4%);
-scalping and new 5m/15m setups failed (`arcus/backtests/`). See `arcus/README.md`.
+scalping and new 5m/15m setups failed (`arcus/backtests/`). `calls_exec_arcus.py` also trades the desk's BTC calls on Arcus
+(practice by default). See `arcus/README.md`.
 
 ## Changelog
 
+- **2026-12-11 (v9):** Everything the desk learned since v8.
+  - **Course method** (`course/`): `METHODOLOGY.md`, the full trading method in our own words (Modules 2-6 and a live
+    example: risk, structure, smart money, ranges, execution and order flow, setups A/G/RIMC and the rejected ones, trade
+    management, pre-call checklist), `REVIEW_METHOD.md`, `BACKTEST_REPORT.md` and the backtest pipeline in `backtest/`.
+    Wired into `btc-gold-setup-calls` (`COURSE_METHOD.md`, `RULES.md`), the skill map and getting-started.
+  - **Desk rules 1-12** from the Oct 2026 live calls (`skills/btc-gold-setup-calls/RULES.md`): stop beyond the 15m protected
+    swing, never tighten to reach 2R, no longs in premium / after an aggressive rejection, 3m early exit (rule 8, 0.2R and
+    post-fill bars only), armed-retest rules, degraded 4h breaks, 15m must agree with a 3m break; results by setup.
+  - **Calls:** `calls/arms.py` armed-retest watcher (+ `vps/systemd/degen-arms.service`); `calls_exec.py` adds the rule 8
+    early exit on armed fills, `risk_override`, cross-venue risk from the Arcus ledger, defaults 1% per call / 2% total.
+  - **Arcus:** `arcus/calls_exec_arcus.py` call executor (practice unless `ARCUS_CALLS_LIVE=1`, systemd unit + live
+    drop-in); `arcus/autopilot.py` stands aside for calls (`calls/busy_BTC`) and counts their risk; skill section 8.
+  - **PopDEX market maker** (from the $2M run at about $17 per $100k): unwind-on-halt with forced IOC fallback, reducing
+    quote kept on non-halt pauses, inventory cap from max(ledger, exchange), fill re-check before adding, ledger resync,
+    trend guard, 429-tolerant polling, confirmed cancels, optional peer guard, Telegram alerts; new config keys in
+    `config.example.json`; skill section 7.
+  - `lighter-call-autoexec` skill: armed-retest watcher, rule 8, risk defaults. `install-desk-skills.sh` installs the
+    Degen Desk skills.
 - **2026-10-18 (v8):** Arcus BTC autopilot (`arcus/`: adapter, setup script, practice systemd unit + live drop-in, runbook,
   backtest summaries). New skill `arcus-autopilot`; skill map, getting-started and `vps-bot-deploy` mention Arcus;
   `geo_check.sh` checks Arcus. The memecoin report routine is now optional and off by default in the bot template.

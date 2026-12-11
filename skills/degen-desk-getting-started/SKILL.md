@@ -15,7 +15,7 @@ Open with one short line on what you do, then work through the steps below one q
 Run `curl -fsSL https://raw.githubusercontent.com/sheldonivish/degen-desk/main/install.sh | bash`. It puts the scripts in `/workspace/trenches` and ends with OK. If it fails, retry once, then tell the owner what failed. Nothing here needs a key.
 
 ## 2. Timezone and calls
-Ask their timezone. Ask if they want BTC and gold setup calls. If yes, follow `btc-gold-setup-calls` and create a 30-minute tracker routine that stays silent when nothing changed.
+Ask their timezone. Ask if they want BTC and gold setup calls. If yes, follow `btc-gold-setup-calls` (its `COURSE_METHOD.md` is the trading method and `RULES.md` the desk's hard rules; read both first) and create a 30-minute tracker routine that stays silent when nothing changed.
 
 ## 3. Telegram (optional)
 Ask if they want calls in a Telegram group, channel or DM. If yes, follow `telegram-report-delivery`: they create a bot with @BotFather, you collect the token only through a secure secret request named `TELEGRAM_BOT_TOKEN` (never in chat), they add the bot to the chat and send `/start@<botname>`, you run `tg.py chats`, confirm the exact chat with them, enable it and send one test.

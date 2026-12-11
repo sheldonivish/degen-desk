@@ -1,0 +1,11 @@
+{
+  "status": "PAPER CANDIDATE ONLY - failed ETH robustness check; do not trade live",
+  "symbol": "BTC (Lighter BTC perp); ETH excluded (setups lose on ETH in-sample)",
+  "timeframes": {"htf": "4h", "mtf": "15m", "golden_zone_tf": "5m", "ltf_entry": "3m for Model A, 1m for G and RIMC"},
+  "setups": {
+    "A": {"stack": "240/15/5/3", "rules": "4h trend aligned AND 4h in pullback; 15m trend aligned and in pullback (2-candle rule); 3m body-close MSF in trend direction -> market entry on that close", "params": {"mode": "aligned", "msf_only": true, "need_htf_pull": true, "minrr1": 2.0}, "stop": "3m protected point", "target": "min(4h weak point, entry + 3R); needs >=2R to TP1(15m weak point) and >=2R to final", "filters": ["aggressive-return skip (6.7)", "no unmitigated opposing 15m OB within 1R (overhead supply must fail)"], "mgmt": "cap3 (single take-profit at 3R or structural target if closer)"},
+    "G": {"stack": "240/15/5/1", "rules": "15m MSF -> Golden Zone = latest unmitigated 5m OB at the origin of the breaking leg; limit at proximal edge after a 5m MSF against (false first break); 24h expiry; cancel on 1m close beyond the stop", "params": {"need_reason": false, "need_ffb": true, "ctx": "htf_or_disc"}, "stop": "distal edge - 2 bps", "target": "min(pre-trap swing extreme, entry + 5R), >=2R required", "filters": ["counter-trend (vs 4h) targets capped at TP1"], "mgmt": "cap5"},
+    "RIMC": {"stack": "240/15/5/1", "rules": "valid 15m range (EQ touched) -> conviction break (>0.3x height) -> touch of the broken range's outer edge within 24h -> 1m MSF/BOS in break direction -> market entry", "params": {"msf_only": false, "win": 96}, "stop": "1m protected point", "target": "min(4h weak point or measured move, entry + 3R)", "filters": ["aggressive-return skip", "overhead OB within 1R skip"], "mgmt": "cap3"}
+  },
+  "portfolio": {"max_positions": 1, "risk_per_trade": "1% of equity (2% tested; doubles drawdown)", "leverage_cap": 10, "daily_stop": "-4R realised per UTC day", "min_stop_pct": 0.10, "max_stop_pct": 2.0, "max_hold_hours": 24}
+}

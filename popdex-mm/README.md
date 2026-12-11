@@ -29,3 +29,31 @@ gas price 0) · `live_prep/order_params.py` orderParams packer · `live_prep/app
 Setup on the server: `python3 -m venv .venv && .venv/bin/pip install websockets web3 eth-account`, copy
 `config.example.json` to `config.json`, start the service in shadow mode, read `data/status.json`.
 Fee math: cost per $100k = 100000 x maker_fee + markout loss. Keep `data/rec_*.jsonl` recordings 7 days (cron in `../vps/`).
+
+## v9: lessons from the $2M "Rainbow" run (Dec 2026)
+A second account ran this bot to **$2.0M volume for about $339 all-in (about $17 per $100k, fees about $201)** at
+order_usd 600, offset 3 ticks, inv cap $1,500. What changed in the code, and why:
+- **Unwind-on-halt (`pause_unwind`, `unwind_force_after_s`, `unwind_ioc_slip_ticks`):** a halt or DONE never leaves a
+  position open. It cancels quotes, quotes post-only only on the reducing side until flat, then after 30 min (default)
+  sends one limit IOC close (never reduce-only, own inventory only). Non-halt pauses (margin floor, poll errors, manual
+  mismatch excepted) also keep one reducing-side post-only quote instead of pulling both sides.
+- **Inventory cap uses the larger of the bot's ledger and the exchange position**, and **`presync_before_add`** re-reads
+  fills before any order that would add inventory. Before this, ledger lag during rate limits let inventory overshoot and
+  a margin-floor pause left a 0.04 BTC long sitting.
+- **Ledger resync:** a persistent (> 60 s, no own orders resting) mismatch between ledger and exchange resyncs the ledger to
+  the exchange instead of pausing forever. Final reconcile after DONE.
+- **Trend guard (`trend_guard_usd` 8 over `trend_guard_window_s` 10, hold 3 s):** a fast one-way move pulls only the
+  side that would add inventory; the reducing side keeps quoting. Off when unset.
+- **Volatility pause (`vol_pause_usd`, `vol_window_s`, `vol_cooldown_s`):** pauses both sides on a sharp move; known gap:
+  a position can sit for a few minutes during it.
+- **HTTP 429 handling:** rate limits count per IP. `poll_s` 5, `peer_poll_s` 6, `live_poll_err_pause_after` 4 (pause only
+  after 4 failed polls in a row), and a poll-error pause clears on the next good poll. This roughly doubled throughput
+  (about $45k/h to $95-125k/h).
+- **Confirmed cancels** (`live.py`): a cancel counts only once the exchange shows the order terminal; re-sent while it is
+  live or unclear (fixes a double-sell when a cancel landed before its place).
+- **Peer guard (`peer_account`, optional):** when two bots run on two accounts, avoid crossing the other account's DDMM
+  quotes. Set null when only one runs.
+- **Cost controls:** `run_cost_cap_usd` (halt), `hard_cap_mult`, `cost_per_100k_cap_usd`, `daily_loss_pct` against
+  `mm_alloc_usd`. Telegram alerts on halt, unwind and DONE (`telegram_chat_id`, token from env or `secrets/telegram.env`).
+- Owner rules that shaped it: never cancelAll / closeAll / reduce-only on a shared account, cancel only own DDMM orders,
+  never touch the owner's manual positions, halts are the owner's call, and never leave a position open on halt or pause.

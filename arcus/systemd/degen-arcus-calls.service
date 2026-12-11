@@ -1,0 +1,23 @@
+[Unit]
+Description=Degen Desk call executor on Arcus (BTC calls; PRACTICE unless the live drop-in is installed)
+After=network-online.target degen-arcus.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=degen
+Group=degen
+WorkingDirectory=/opt/arcus-desk
+EnvironmentFile=/opt/arcus-desk/.env
+EnvironmentFile=/opt/arcus-desk/telegram.env
+Environment=AUTOPILOT_HOME=/opt/arcus-desk
+Environment=LIGHTER_HOME=/opt/degen-desk
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/arcus-desk/venv/bin/python /opt/arcus-desk/calls_exec_arcus.py
+Restart=always
+RestartSec=15
+MemoryMax=300M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

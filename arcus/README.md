@@ -77,3 +77,13 @@ Editing `config.json` + `systemctl restart degen-arcus` is safe with a position 
 OOS Apr–Oct 2026: 57 trades, PF 2.07, +41%, max DD −3.8%; true OOS Jun–Oct: 39 trades (~2.4/week), PF 2.30 (1.94 at 4 bp
 slip). About one signal every 2–3 days, gaps of a week possible. Scalping and new 5m/15m setups **failed** the same tests.
 Past results don't guarantee future ones.
+
+## Call executor on Arcus (`calls_exec_arcus.py`, v9)
+Trades the same BTC calls the Lighter executor gets: it reads `/opt/degen-desk/calls/inbox` + `done/` read-only (never
+moves files), waits up to 60 s for Lighter's ack so the combined risk ledger already includes the Lighter side, and acks in
+`/opt/arcus-desk/calls/ack/`. Per call: two entryTpsl bundles (half to TP1, half runner to TP2) with sized SL children,
+levels shifted by Arcus mid minus the OKX reference. Size = min(1% of Arcus equity, the combined 2% budget left) /
+(stop + 4 bp fee buffer), capped at about 7x effective leverage and a free-margin floor. One position per account: it skips
+when the autopilot holds anything and writes `calls/busy_BTC` while active, so `autopilot.py` stands aside and counts the
+call's risk. PRACTICE unless `ARCUS_CALLS_LIVE=1` (`systemd/arcus-calls-live.conf`, only on the owner's yes). Telegram
+chat comes from `calls/config.json` (`chat_id`); none = no posts. Service: `systemd/degen-arcus-calls.service`.

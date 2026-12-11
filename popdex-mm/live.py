@@ -17,7 +17,7 @@ class Live:
         s.cfg = cfg; s.acct = cfg["account"]; s.sym = cfg["symbol"]
         s.ad = PopdexAdapter(s.acct, keyfile, cfg.get("net", "mainnet"))
         s.open = {}; s.last_reconcile = 0; s.mismatch = 0; s.lock = threading.Lock()
-        s.sends = 0; s.send_errors = 0; s.last_acct_pos = None; s.recorded = {}
+        s.sends = 0; s.send_errors = 0; s.last_acct_pos = None; s.recorded = {}; s.poll_lock = threading.Lock()
     def base(s): return API + s.acct
     def positions_snapshot(s):
         return {(p["symbol"], p["positionSide"]): p["holdQty"] for p in get(s.base() + "/positions")["data"]}
@@ -35,7 +35,8 @@ class Live:
         n = 0
         for o in s.pending():
             c = o["clientOid"].encode().ljust(32, b"\0")
-            try: s.ad.cancel_own(c); n += 1
+            try:
+                if s.cancel_confirmed(c, None): n += 1
             except Exception: pass
         return n
     def place(s, side, px, qty):
@@ -47,9 +48,78 @@ class Live:
         s.sends += 1
         with s.lock: s.open[coid] = {"side": side, "px": px, "qty": qty, "filled": 0.0, "tx": tx, "t": time.time(), "seen": False}
         return coid
+    def place_ioc(s, side, px, qty):
+        """Rainbow forced-close (unwind timeout) only: limit IOC, never reduce-only."""
+        lot, tick = s.cfg["lot"], s.cfg["tick"]
+        if abs(qty / lot - round(qty / lot)) > 1e-9 or abs(px / tick - round(px / tick)) > 1e-9:
+            raise ValueError(f"qty {qty} / price {px} not on lot/tick grid")
+        if qty * px < s.cfg["min_notional"]: raise ValueError("below min notional")
+        coid, tx = s.ad.place_ioc(s.cfg["symbol_id"], side, px, round(qty, 4))
+        s.sends += 1
+        with s.lock: s.open[coid] = {"side": side, "px": px, "qty": qty, "filled": 0.0, "tx": tx, "t": time.time(), "seen": False}
+        return coid
     def cancel(s, coid):
         s.sends += 1; return s.ad.cancel_own(coid)
+    # ---- confirmed cancels (fix for the double-sell bug) ----
+    def cid_state(s, cid, placed_t=None):
+        """'live' | 'gone' | 'unclear'. 'gone' only when the exchange shows the order terminal, or it is unknown
+        to the exchange AND old enough that its place tx must have landed or been dropped."""
+        try:
+            if any(o.get("clientOid") == cid for o in s.pending()): return "live"
+            h = None
+            for o in get(s.base() + f"/history/orders?symbol={s.sym}&category=Futures&limit=100")["data"]:
+                if o.get("clientOid") == cid: h = o; break
+        except Exception: return "unclear"
+        if h is not None:
+            return "gone" if str(h.get("status", "")).lower() in TERMINAL else "live"
+        age = (time.time() - placed_t) if placed_t else 1e9
+        return "gone" if age >= s.cfg.get("unknown_age_s", 8) else "unclear"
+    def cancel_confirmed(s, coid, placed_t=None):
+        """Submit a cancel, then confirm against the exchange; re-send while the order is still live or unclear
+        (e.g. the cancel tx landed before the place tx). True ONLY when confirmed gone."""
+        cid = coid_str(coid); tries = s.cfg.get("cancel_confirm_tries", 8); wait = s.cfg.get("cancel_confirm_wait_s", 0.4)
+        try: s.cancel(coid)
+        except Exception: pass
+        for i in range(tries):
+            time.sleep(wait)
+            if s.cid_state(cid, placed_t) == "gone":
+                with s.lock: s.open.pop(coid, None)
+                return True
+            try: s.cancel(coid)
+            except Exception: pass
+        return False
+    def side_clear(s, side):
+        """True when no own order is resting or in flight on this side (strays are cancelled, confirmed).
+        Own DDMM orders only."""
+        sd = "Buy" if side == "buy" else "Sell"
+        ok = True
+        seen = set()
+        for o in s.pending():
+            if o.get("side") == sd:
+                seen.add(o["clientOid"])
+                if not s.cancel_confirmed(o["clientOid"].encode().ljust(32, b"\0"), None): ok = False
+        with s.lock: inflight = [(c, d) for c, d in s.open.items() if d["side"] == side and coid_str(c) not in seen]
+        for c, d in inflight:
+            if s.cid_state(coid_str(c), d["t"]) == "gone":
+                with s.lock: s.open.pop(c, None)
+            elif not s.cancel_confirmed(c, d["t"]): ok = False
+        return ok
+    def cancel_all_own(s):
+        """Cancel every own DDMM order on the symbol (never other orders), confirmed. True if all gone."""
+        ok = True
+        for o in s.pending():
+            if not s.cancel_confirmed(o["clientOid"].encode().ljust(32, b"\0"), None): ok = False
+        with s.lock: inflight = list(s.open.items())
+        for c, d in inflight:
+            if s.cid_state(coid_str(c), d["t"]) == "gone":
+                with s.lock: s.open.pop(c, None)
+            elif not s.cancel_confirmed(c, d["t"]): ok = False
+        return ok
+    def own_open_count(s): return len(s.pending())
+
     def poll(s):
+        with s.poll_lock: return s._poll()
+    def _poll(s):
         """-> (fills, closed). Fills come from the exchange as truth: for every own DDMM order created
         since run start (open orders + order history), delta = filledQty - already recorded."""
         fills, closed = [], []

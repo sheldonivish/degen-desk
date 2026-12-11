@@ -49,3 +49,14 @@ A rejected order creates nothing: read the revert reason, fix, and ask before re
 - At the target it cancels quotes, unwinds own inventory with post-only orders and stops (DONE); cost cap -> halt.
 - Watch the first fills closely, then check every couple of hours and message only on DONE, pause, halt or losses past a
   threshold the owner agreed. Report volume, P&L incl. fees and cost per $100k.
+
+## 7. Lessons from the $2M run (Dec 2026)
+- Real cost at scale: $2.0M for about $339 (about $17 per $100k, fees about 60% of it) at $600 orders, 3-tick offset,
+  $1,500 inventory cap. Quote the owner $15-20 per $100k on BTC at VIP 0 unless conditions change.
+- **Never leave a position open on a halt or pause.** Keep `pause_unwind` on: halts unwind own inventory (reducing-side
+  post-only, forced IOC after 30 min); non-halt pauses keep one reducing-side quote. Check the position after every pause.
+- Inventory cap from max(ledger, exchange position) and `presync_before_add` on; the ledger lags during rate limits.
+- 429s are per IP: poll every 5 s, pause only after 4 failed polls, clear the pause on the next good poll; with one bot
+  running set `peer_account` null.
+- Trend guard at $8 / 10 s pulls only the adding side. Volatility pause still pulls both sides (known gap).
+- Report volume, total cost, cost per $100k and the room left under the cap; never restart the owner's other bots.

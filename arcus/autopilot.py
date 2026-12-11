@@ -10,7 +10,8 @@
 Market entries: IOC limit (10 bp worst price), then a reduce-only position SL + TP pair the moment the fill shows
 (position closed if the stop cannot be placed). G entries: one entryTpsl bundle (limit + reduce-only SL/TP children).
 Guardrails (config.json): 1% risk per trade (hard cap, user's max), 10x sizing cap and 10x exchange leverage, one
-position, combined open risk Arcus + Lighter desk <= 2% of combined equity, margin floor, -3% UTC-day loss stop,
+position, combined open risk Arcus + Lighter desk <= 2% of combined equity, calls/busy_BTC (Arcus call executor active)
+blocks new entries and the call's position is left alone, margin floor, -3% UTC-day loss stop,
 -10% drawdown pause (manual resume), 24h max hold, STOP file kill switch, dead-man cancel while a G limit rests.
 """
 from __future__ import annotations
@@ -216,10 +217,25 @@ class Autopilot:
         if st["paused"]: why.append("paused: " + str(st["pause_reason"]))
         if st["day_halted"]: why.append("daily loss stop")
         if st["open_trade"]: why.append("position open")
+        if self.calls_busy(): why.append("Arcus call executor owns BTC (calls take priority)")
+        if not st["open_trade"] and (getattr(self, "_acc", None) or {}).get("position"): why.append("foreign position on the account")
         lt = self.store.last_ts() if self.store else None
         if self.store is not None and (lt is None or now - (lt + M1) > self.cfg["max_data_lag_s"] * 1000):
             why.append("candle data stale")
         return why
+
+    def calls_busy(self):
+        return (self.home / "calls" / "busy_BTC").exists()
+
+    def calls_risk(self):
+        try:
+            cs = json.loads((self.home / "calls" / "state.json").read_text())
+            return sum(float(c.get("risk_usd") or 0) for c in (cs.get("calls") or {}).values()
+                       if isinstance(c, dict) and str(c.get("status", "")).lower() not in TERMINAL_CALLS)
+        except FileNotFoundError:
+            return 0.0
+        except Exception:
+            return 0.01 * float((getattr(self, "_acc", None) or {}).get("equity") or 200.0)
 
     # ------------------------------------------------------------------ reconcile with the exchange
     def _reconcile(self, now, acc):
@@ -259,6 +275,8 @@ class Autopilot:
         if pos and not ot:
             if ag:
                 return
+            if self.calls_busy():
+                return                                   # the position belongs to the Arcus call executor: hands off
             self.log("orphan_position", position=pos, policy=self.cfg["orphan_policy"])
             if self.cfg["orphan_policy"] == "protect" and self.ex.live:
                 orders = self.ex.active_orders()
@@ -389,6 +407,7 @@ class Autopilot:
         """USD risk still allowed under the combined 2% cap (Arcus + Lighter desk). Also writes the shared ledger."""
         lr = lighter_desk_risk(self.cfg["lighter_home"])
         own = sum(float((self.st.get(k) or {}).get("risk_usd") or 0) for k in ("open_trade", "armed_g"))
+        own += self.calls_risk()                         # Arcus call executor's open risk (same account)
         cap = self.cfg["combined_risk_cap"] * (equity + lr["equity"])
         left = max(0.0, cap - lr["risk"] - own)
         self.write_ledger(equity, own, lr, cap)
@@ -443,6 +462,8 @@ class Autopilot:
         order = dict(setup=s["setup"], side=side, size=size, entry_type="market (IOC limit)", worst=worst, ref=ref, stop=stop,
                      stop_worst=stop_worst, tp=tp, basis=round(basis, 2), stop_pct=round(plan["stop_pct"] * 100, 3),
                      rr_struct=round(plan["rr_struct"], 2), **{k: (round(v, 4) if isinstance(v, float) else v) for k, v in info.items()})
+        if self.calls_busy():
+            self.log("signal_skipped", key=s["key"], why=["Arcus call executor owns BTC"]); return
         if self.ex.live:
             lr = self.ex.set_leverage(self.cfg["exchange_leverage"], self.cfg["margin_mode"])
             if not lr.get("ok"):
@@ -486,6 +507,8 @@ class Autopilot:
         stop = M.px(plan["stop"]); tp = M.px(plan["tp"])
         sw = self.cfg["stop_worst_fill_pct"] / 100
         stop_worst = M.px(stop * (1 - sw), "down") if side == 1 else M.px(stop * (1 + sw), "up")
+        if self.calls_busy():
+            self.log("g_skipped", key=g["key"], why="Arcus call executor owns BTC"); return
         if self.ex.live:
             lr = self.ex.set_leverage(self.cfg["exchange_leverage"], self.cfg["margin_mode"])
             if not lr.get("ok"):

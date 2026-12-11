@@ -10,9 +10,18 @@ description: >-
 
 Calls are research and education by default. They become real orders only when the owner has turned on live auto-execution (`lighter-call-autoexec`); then every call is real money. Other trading goes through `lighter-perps` with explicit approval.
 
+## The method (read first)
+- `COURSE_METHOD.md` (in this folder, same as `course/METHODOLOGY.md` in the degen-desk repo) is the full trading method:
+  risk, market structure, smart money, ranges, execution/order flow, the setup catalogue (A, G, RIMC and the rejected
+  ones), trade management and the **pre-call checklist** (section 9). Every call must pass that checklist.
+- `RULES.md` (this folder) holds the 12 hard rules our own live calls added (stop beyond the 15m protected swing, no longs
+  in premium, 3m early exit, 15m must agree with a 3m break, and more). A setup that breaks any rule is a skip.
+- Stopped calls are reviewed with `course/REVIEW_METHOD.md`: valid setup that lost vs analysis mistake, then a rule.
+- Never name the course instructor or the course in any output.
+
 ## Finding a setup
 1. Read structure top-down on public candles (BTC: Hyperliquid/OKX; gold: XAU perp or spot feed): 4h bias (last broken high/low, higher-low or lower-high), 15m pullback into a zone, 1-3m confirmation (structure flip).
-2. Only call a **clean** setup: clear 4h bias, a defined pullback zone, a confirmation trigger, stop beyond the zone, at least ~2R to TP1. If nothing is clean, say "no trade" plainly. Never force a call.
+2. Only call a **clean** setup (checklist in COURSE_METHOD.md section 9, then RULES.md): clear 4h bias, a defined pullback zone, a confirmation trigger, stop beyond the zone, at least ~2R to TP1. If nothing is clean, say "no trade" plainly. Never force a call.
 3. Gold: the backtested BTC rules lose money on gold. Gold calls are judgment calls and must say so. Weekend: the market is closed; give a conditional plan for the reopen instead.
 
 ## Every call must include (mandatory)
@@ -47,10 +56,11 @@ Calls are research and education by default. They become real orders only when t
 
 ## Self-improvement loop
 - After every call closes (TP, stop or cancel), write a short post-mortem in /workspace/calls/LESSONS.md: what the setup was, what price actually did, whether it was a fakeout or stop hunt, and one concrete lesson.
-- Before posting any new call, read LESSONS.md and check the setup against every active rule there. If a lesson says skip, skip.
+- Before posting any new call, read RULES.md (this folder) and LESSONS.md and check the setup against every active rule. If a rule says skip, skip.
 - Post-mortem template: call id, setup type, market, session, entry/stop/TPs, what price did (MFE/MAE in R), fakeout or stop hunt?, filled live or not (and the real fill vs the call), result in R, one lesson.
 - Keep LESSONS.md in sections: Active rules (checked before every call), Post-mortems (newest first), Stats by setup / market / session (filled, wins, net R). Re-rank setups weekly from the stats and say in the weekly scorecard what changed.
-- When the same mistake shows up twice, promote it to a hard rule in the Active rules section of LESSONS.md.
+- When the same mistake shows up twice, promote it to a hard rule in the Active rules section of LESSONS.md and in RULES.md.
+- Every stopped or failed call also gets a full review (course/REVIEW_METHOD.md) in a trade journal file: root cause, the course rule, the fix.
 - Track results by setup type, market and session in LESSONS.md, and favor the setups that are working.
 
 ## Live auto-execution (when the owner turned it on)
@@ -60,7 +70,17 @@ When live auto-execution is on, every BTC and XAU call is also a real order plac
   status NEW) within 10 min of posting; `trade_signal.py --send` starts the push watcher. Status CANCELLED/EXPIRED/INVALIDATED
   sends a cancel; changed levels on a NEW call re-place it; a changed stop on a filled call moves the exchange stop.
 - Every tracker run starts with `push_calls.py sync`. Any `ALERT` line or exit code 2 is a blocker: report it in chat.
-- Expect real risk at or below the call's stated risk (leverage caps, 4% total open-risk cap); unfilled entries cancel at
+- Expect real risk at or below the call's stated risk (leverage caps, the total open-risk cap); unfilled entries cancel at
   expiry or when price tags TP1 first. One position per market: calls take priority over the autopilot.
 - Keep posting the manual call cards; the executor posts the FILLED / TP1 / TP2 / STOPPED auto-trade cards. Journal the real
   fill and exit too, and use them in the post-mortem.
+
+## Armed retests (when the owner approved them)
+- For a clean break that has not retested yet, write an **arm** instead of a blind limit: symbol, side, break level, a
+  retest band (about 0.05%), stop, TP1, TP2, expiry (60 min max), risk (1% max), minimum R (2), reasoning.
+- The VPS watcher (`calls/arms.py` in the repo) fires it only when price is back inside the band, has not passed the stop or
+  TP1, and R at that price is still at least the minimum; it then drops an executor inbox message (risk capped via
+  `risk_override`) and posts the card. It skips when the account already holds a position on that market.
+- Armed fills carry `break_level`: the executor flattens on a 3m close back through the break by at least 0.2R, counting
+  only bars that opened after the fill (RULES.md 8 and 11). Arms follow RULES.md 9 to 12 (15m agreement, stop beyond the 15m
+  protected swing plus buffer, at least 0.1R between entry and break, no arms in 4h chop).

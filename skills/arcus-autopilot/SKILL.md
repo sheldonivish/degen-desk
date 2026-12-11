@@ -81,3 +81,13 @@ testnet `api.testnet.arcus.xyz` (same paths and signing).
 - **What held up:** the slower BTC autopilot book (A + G + RIMC, ~2 trades/week): OOS PF ~2.1, max DD ~-4%,
   PF ~1.9 with 4 bp slip. So if asked for a scalper on Arcus, show these results and recommend the autopilot.
   Past results don't guarantee future ones.
+
+## 8. Calls on Arcus (call executor next to the autopilot)
+- Separate service (`arcus/calls_exec_arcus.py`) reads the Lighter call inbox read-only, waits for Lighter's ack, BTC only.
+  Practice unless `ARCUS_CALLS_LIVE=1` (systemd drop-in, only on the owner's yes).
+- Size = min(1% equity, combined 2% budget left) / (stop + 4 bp), capped ~7x effective leverage + margin floor (headroom under 10x).
+- Two entryTpsl bundles (half TP1, half TP2) with sized SL children; TP1 only when the TP1 order shows a fill in `/v1/orders`.
+  Cancel only the entry legs (children cascade); never cancel a partly filled entry's children while a position exists.
+- One position per account: skip the call if the autopilot holds anything; `calls/busy_BTC` makes the autopilot stand aside
+  (the autopilot in `arcus/autopilot.py` checks it and counts the call executor's open risk in its budget).
+- Before going live: far-off test call with a short expiry; confirm 6 legs and the expiry cancel.

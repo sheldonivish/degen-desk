@@ -20,3 +20,15 @@ Guards: STOP file (flatten), daily loss stop, drawdown pause, one position per m
 autopilot: a BTC call is not placed while the autopilot holds a trade or resting entry, and while a call is active the
 executor writes `calls/busy_BTC` so the autopilot opens nothing new and leaves that position alone.
 Posts FILLED / TP1 HIT / TP2 HIT / STOPPED to the approved Telegram chat.
+
+**Armed retests, `arms.py`** (Oct 22-28, 2026): the box can drop an *arm* (break level, retest band, stop, TPs, expiry
+<= 60 min, risk <= 1%, min R) into `calls/arms/`. The watcher polls the OKX price every 3 s and fires only inside the band,
+before stop/TP1, with R >= min R at that price: it writes an `open` message into the inbox (entry = price,
+`risk_override`), posts the card to `ARMS_CHATS`, and logs to `calls/arms_fired.jsonl`. It skips when the account or the
+autopilot already holds a position. Service: `../vps/systemd/degen-arms.service`.
+
+**Rule 8 early exit** (owner-approved for armed fills): a fill with `break_level` is flattened when a 3m bar that opened
+after the fill closes back through the break by at least `rule8_pen_r` x R (default 0.2R). Logged as `rule8_exit`.
+
+**Cross-venue risk:** total open risk also counts the Arcus desk's `risk_ledger.json` (`arcus_ledger`); a stale (>15 min)
+or unreadable ledger counts as the Arcus desk being at its full 2%. Defaults here are 1% per call and 2% total.

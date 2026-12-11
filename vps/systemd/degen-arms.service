@@ -1,0 +1,15 @@
+[Unit]
+Description=Degen Desk armed retest watcher (fires approved arms into the calls inbox)
+After=network-online.target
+[Service]
+User=degen
+WorkingDirectory=/opt/degen-desk
+Environment=AUTOPILOT_HOME=/opt/degen-desk
+Environment=PYTHONUNBUFFERED=1
+# TELEGRAM_BOT_TOKEN, ARMS_CHATS, LIGHTER_ACCOUNT_INDEX, LIGHTER_API_KEY_INDEX (chmod 600)
+EnvironmentFile=/opt/degen-desk/telegram.env
+ExecStart=/opt/degen-desk/venv/bin/python /opt/degen-desk/arms.py
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

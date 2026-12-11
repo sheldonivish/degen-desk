@@ -39,11 +39,14 @@ class PopdexAdapter:
     def _send(s, fn, gas=2_000_000):
         tx = fn.build_transaction({"from": s.agent.address, "nonce": s._nonce(), "gas": gas, "gasPrice": 0, "chainId": s.chain_id})
         return s.w3.eth.send_raw_transaction(s.agent.sign_transaction(tx).raw_transaction).hex()
-    def _place_fn(s, symbol_id, side, price, qty, reduce_only, coid):
-        return s.c.functions.placeOrder(s.account, coid, symbol_id, pack(side=0 if side == "buy" else 1, tif=4, reduce_only=reduce_only),
+    def _place_fn(s, symbol_id, side, price, qty, reduce_only, coid, tif=4):
+        return s.c.functions.placeOrder(s.account, coid, symbol_id, pack(side=0 if side == "buy" else 1, tif=tif, reduce_only=reduce_only),
                                         to18(price), to18(qty), 0, "0x" + "00" * 20, 0)
     def place_post_only(s, symbol_id, side, price, qty, reduce_only=False):
         coid = new_coid(); return coid, s._send(s._place_fn(symbol_id, side, price, qty, reduce_only, coid))
+    def place_ioc(s, symbol_id, side, price, qty):
+        """Rainbow forced-close only: limit IOC (tif=2), never reduce-only. Price is the worst acceptable price."""
+        coid = new_coid(); return coid, s._send(s._place_fn(symbol_id, side, price, qty, False, coid, tif=2))
     def simulate_place(s, symbol_id, side, price, qty):  # eth_call only, no state change
         return s._place_fn(symbol_id, side, price, qty, False, new_coid()).call({"from": s.agent.address})
     def cancel_own(s, coid):

@@ -27,8 +27,9 @@ STATE, LOG = CD / "state.json", CD / "log.jsonl"
 sys.path.insert(0, str(HOME))
 import exchange as X
 
-CFG = dict(account_index=None, api_key_index=None, risk=0.02, max_total_risk=0.04, daily_loss=0.04, drawdown=0.15,
-           lev_cap={"BTC": 10, "XAU": 15}, okx={"BTC": "BTC-USDT-SWAP", "XAU": "XAU-USDT-SWAP"}, max_basis_pct=0.3,
+CFG = dict(account_index=None, api_key_index=None, risk=0.01, max_total_risk=0.02, daily_loss=0.04, drawdown=0.15,
+           rule8_pen_r=0.2,
+           lev_cap={"BTC": 10, "XAU": 10}, okx={"BTC": "BTC-USDT-SWAP", "XAU": "XAU-USDT-SWAP"}, max_basis_pct=0.3,
            stop_worst_pct=0.5, poll_s=10, chat_id=None)
 p = CD / "config.json"
 if p.exists():
@@ -99,6 +100,49 @@ class Exec:
         except Exception as e:
             log("basis_failed", symbol=s, error=str(e)[:150]); return 0.0
 
+
+    def last_closed_3m(self, s):
+        """OKX last fully closed 3m candle (index 1; [0] is still forming) as {"open": epoch_s, "close": price}.
+        None on failure."""
+        try:
+            u = f"https://www.okx.com/api/v5/market/candles?instId={CFG['okx'][s]}&bar=3m&limit=3"
+            req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                rows = json.load(r).get("data") or []
+            if len(rows) < 2:
+                return None
+            # OKX candle: [ts(ms open time), o, h, l, c, ...] newest first; rows[0] forming, rows[1] last closed
+            return {"open": float(rows[1][0]) / 1000.0, "close": float(rows[1][4])}
+        except Exception as e:
+            log("rule8_candle_failed", symbol=s, error=str(e)[:150]); return None
+
+    def autopilot_state(self):
+        try: return json.loads((HOME / "state.json").read_text())
+        except Exception: return {}
+
+    def open_risk(self):
+        r = sum(c.get("risk_usd", 0) for c in self.st["calls"].values() if c["status"] not in TERMINAL)
+        ot = self.autopilot_state().get("open_trade") or self.autopilot_state().get("armed_g")
+        return r + (float(ot.get("risk_usd", 0)) if ot else 0) + self.arcus_risk()
+
+    def arcus_risk(self):
+        """Open risk on the Arcus desk (autopilot + Arcus call executor) from its shared ledger, counted inside this
+        executor's total-open-risk cap. Stale (>15 min) or unreadable -> assume Arcus is at its full 2%."""
+        try:
+            d = json.loads(Path(CFG.get("arcus_ledger", "/opt/arcus-desk/risk_ledger.json")).read_text())
+            age = now() - datetime.strptime(d["updated_utc"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+            if age > 900:
+                return 0.02 * float(d.get("equity") or 200.0)
+            return float(d.get("open_risk_usd") or 0)
+        except FileNotFoundError:
+            return 0.0
+        except Exception:
+            return 0.02 * 200.0
+
+    def ours(self, c, orders):
+        ids = {v for g in c["groups"] for v in g["ids"].values()}
+        return [o for o in (orders or []) if o.get("client_order_index") in ids]
+
     def orders_detail(self, ex, which="inactive", limit=50):
         """Read-only: our orders on this market with sizes, keyed by client_order_index.
         which = "active" | "inactive" (filled / cancelled history). None if unavailable."""
@@ -139,19 +183,6 @@ class Exec:
             groups=[{k: g.get(k) for k in ("size", "filled", "entry_status")} for g in c["groups"]])
         if act and (abs(stops - pos["size"]) > 1e-9 or tps - pos["size"] > 1e-9):
             log("ALERT_cover_mismatch", id=c["id"], pos=pos["size"], stop_cover=stops, tp_cover=tps)
-
-    def autopilot_state(self):
-        try: return json.loads((HOME / "state.json").read_text())
-        except Exception: return {}
-
-    def open_risk(self):
-        r = sum(c.get("risk_usd", 0) for c in self.st["calls"].values() if c["status"] not in TERMINAL)
-        ot = self.autopilot_state().get("open_trade") or self.autopilot_state().get("armed_g")
-        return r + (float(ot.get("risk_usd", 0)) if ot else 0)
-
-    def ours(self, c, orders):
-        ids = {v for g in c["groups"] for v in g["ids"].values()}
-        return [o for o in (orders or []) if o.get("client_order_index") in ids]
 
     def cancel_ours(self, c):
         ex = self.ex[c["symbol"]]; res = []
@@ -238,13 +269,14 @@ class Exec:
         if not rec["test"] and ((side == 1 and (mid <= stop or mid >= tp1)) or (side == -1 and (mid >= stop or mid <= tp1))):
             return reject(f"price {mid} already beyond stop or TP1: call invalid")
         eq = acc["equity"]; dist = abs(entry - stop)
-        budget = min(CFG["risk"] * eq, CFG["max_total_risk"] * eq - self.open_risk())
-        if budget <= 0: return reject("total open risk already at 4%")
+        rk = min(CFG["risk"], float(m.get("risk_override", CFG["risk"])))
+        budget = min(rk * eq, CFG["max_total_risk"] * eq - self.open_risk())
+        if budget <= 0: return reject("total open risk already at the max_total_risk cap")
         lev = min(CFG["lev_cap"][s], M.max_leverage)
         size = M.floor_size(min(budget / dist, lev * eq / entry))
         minsz = max(M.min_base, M.min_quote / entry)
         if size < minsz:
-            return reject(f"size {size} below Lighter minimum {minsz:.6f} within 2% risk / {lev}x cap")
+            return reject(f"size {size} below Lighter minimum {minsz:.6f} within the risk / {lev}x cap")
         h1 = M.floor_size(size / 2); h2 = M.floor_size(size - h1)
         legs = [(h1, tp1), (h2, tp2)] if (h1 >= minsz and h2 >= minsz and tp2 != tp1) else [(size, tp1)]
         if not LIVE:
@@ -265,9 +297,12 @@ class Exec:
             rec["groups"].append(dict(size=sz, tp=tp, ids=r["client_order_ids"], tx=r.get("tx_hash")))
             time.sleep(1.5)
         placed = sum(g["size"] for g in rec["groups"])
+        bl = m.get("break_level")
         rec.update(status="placed", entry=entry, stop=stop, stop_call=float(m["stop"]), tp1=tp1, tp2=tp2, basis=b,
                    size=placed, risk_usd=round(placed * dist, 4), risk_pct=round(placed * dist / eq * 100, 3),
-                   notional=round(placed * entry, 2), expiry=exp, placed_ts=now(), equity_at_open=eq)
+                   notional=round(placed * entry, 2), expiry=exp, placed_ts=now(), equity_at_open=eq,
+                   break_level=(float(bl) if bl is not None else None),
+                   source=m.get("source") or ("arm" if bl is not None else "call"))
         self.st["calls"][cid] = rec; self.save()
         time.sleep(3)
         live = self.ours(rec, ex.active_orders())
@@ -345,6 +380,45 @@ class Exec:
             # entry still filling after the first fill: track the real size (never assume the planned size)
             if c["status"] == "filled" and pos["size"] > c["size"] + 1e-9:
                 self.sync_fill(c, pos, "fill_grew")
+            # Rule 8 (owner-approved Oct 23 for armed fills): 3m close back through the break = flatten.
+            # Owner-approved 2026-10-28: only bars that OPENED after the fill count, and the close must be
+            # at least rule8_pen_r * R (R = |entry - stop|) beyond the break line.
+            bl = c.get("break_level")
+            if (c.get("source") == "arm" and bl is not None and c["status"] in ("filled", "tp1")
+                    and not c.get("rule8_done") and pos and pos["side"] == c["side"]):
+                bar = self.last_closed_3m(s)
+                if bar is not None:
+                    fill_ts = float(c.get("fill_ts") or c.get("placed_ts") or 0)
+                    r_dist = abs(float(c["entry"]) - float(c["stop"]))
+                    if bar["open"] <= fill_ts:
+                        pass                      # the bar the fill happened in (or older): never exits on it
+                    elif r_dist <= 0:
+                        if not c.get("rule8_bad_risk"):
+                            c["rule8_bad_risk"] = True
+                            log("rule8_bad_risk", id=cid, entry=c["entry"], stop=c["stop"])
+                    else:
+                        closed = bar["close"]; pen = CFG["rule8_pen_r"] * r_dist
+                        thr = float(bl) + pen if c["side"] == -1 else float(bl) - pen
+                        through = closed >= thr if c["side"] == -1 else closed <= thr
+                        if not through:
+                            if c.get("rule8_bar") != bar["open"]:
+                                c["rule8_bar"] = bar["open"]
+                                log("rule8_bar_held", id=cid, bar_open=iso(bar["open"]), closed_3m=closed,
+                                    break_level=float(bl), threshold=round(thr, 4), r_dist=round(r_dist, 4),
+                                    why="close not 0.2R through the break")
+                        else:
+                            c["rule8_done"] = True
+                            r = self.flatten(c, f"rule8: 3m close {closed} back through break {bl}")
+                            eq = self.equity(); pnl = eq - c.get("equity_at_open", eq)
+                            c.update(close_reason="RULE8_EXIT", pnl_usd=round(pnl, 2), close_ts=now())
+                            log("rule8_exit", id=cid, break_level=float(bl), closed_3m=closed,
+                                r_dist=round(r_dist, 4), threshold=round(thr, 4), pen_r=CFG["rule8_pen_r"],
+                                bar_open=iso(bar["open"]), fill_ts=iso(fill_ts), result=r, pnl=pnl)
+                            if not c["test"]:
+                                tg(f"<b>RULE 8 EXIT</b> {tag} on Lighter\n3m closed {closed:,} back through break "
+                                   f"{float(bl):,}. Flattened. Account P&amp;L since entry {pnl:+.2f} USD"
+                                   + (f" ({pnl / c['risk_usd']:+.2f}R)" if c.get("risk_usd") else ""))
+                            continue
             # TP1 only when the TP1 reduce-only order itself shows as filled in the order history.
             # A smaller-than-planned position (partial entry fill) is NOT a TP1 hit.
             if c["status"] == "filled" and len(c["groups"]) == 2 and pos["size"] < c["size"] - 1e-9:
