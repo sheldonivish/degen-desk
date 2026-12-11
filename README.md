@@ -51,6 +51,11 @@ The pack installs as **17 category skills**, not 204 separate ones, so it doesn'
 curl -fsSL https://raw.githubusercontent.com/sheldonivish/degen-desk/main/install-skills.sh | bash
 ```
 
+Note (Dec 2026): Musebook has replaced the pinned v3.14.0 bundle upstream and the clawd-plugin repo is offline. The installer
+now falls back to the two plugin manifests vendored in `clawd/plugin-fallback/`; to accept the current upstream bundle run
+with `CLAWD_ALLOW_UPSTREAM_CHANGE=1` (tested Dec 11, 2026: 204/204 sub-skills, OK), or point `CLAWD_BUNDLE_FILE` at a saved
+v3.14.0 tarball.
+
 - **Nothing from Musebook is stored in this repo.** The installer downloads the public bundle from `https://musebook.trade/clawd-skills.tar.gz` (v3.14.0, sha256 pinned), the master guide from `https://musebook.trade/SKILL.md`, and the two plugin manifests from `github.com/Solizardking/clawd-plugin` (pinned commit). It then adapts them on your machine with `clawd/build_pack.py`.
 - **What the adaptation adds:** `clawd-<slug>` names, a "Use when ..." description, a "Running here (Degen Desk)" note (paths, keyless `fetch.py` substitutes, the secure secret form for keys), the money-moving guardrails block on the 58 skills that can trade, swap, launch, pay or sign (flags in `clawd/pack.tsv`), old skill names and links rewritten, and "Missing upstream pieces" notes where the bundle points to files it doesn't ship. `clawd/consolidate.py` then groups the skills by `clawd/categories.tsv`, writes the routers and rewrites paths and cross-references to the category layout.
 - Installs into `/home/box/agent-data/workflows/clawd-<category>/`. Set `SKILLS_DIR=/some/dir` to change this, for example to test into a temp folder. It **never overwrites** an existing skill folder, so it is safe to re-run. Delete a folder first if you want to reinstall it. It finishes by checking the frontmatter of every category skill (name matches folder), that all 204 sub-skills are present and that no nested `SKILL.md` remains, and prints the counts and `OK`.
@@ -311,7 +316,7 @@ scalping and new 5m/15m setups failed (`arcus/backtests/`). `calls_exec_arcus.py
     trend guard, 429-tolerant polling, confirmed cancels, optional peer guard, Telegram alerts; new config keys in
     `config.example.json`; skill section 7.
   - `lighter-call-autoexec` skill: armed-retest watcher, rule 8, risk defaults. `install-desk-skills.sh` installs the
-    Degen Desk skills.
+    Degen Desk skills. `install-skills.sh` falls back to vendored clawd-plugin manifests (upstream repo offline).
 - **2026-10-18 (v8):** Arcus BTC autopilot (`arcus/`: adapter, setup script, practice systemd unit + live drop-in, runbook,
   backtest summaries). New skill `arcus-autopilot`; skill map, getting-started and `vps-bot-deploy` mention Arcus;
   `geo_check.sh` checks Arcus. The memecoin report routine is now optional and off by default in the bot template.

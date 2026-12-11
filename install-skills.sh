@@ -94,7 +94,12 @@ BUNDLE="$WORK/bundle/skills"; [ -d "$BUNDLE" ] || BUNDLE="$(find "$WORK/bundle" 
 curl -fsSL --retry 3 "$CLAWD_MASTER_URL" -o "$WORK/master.md" || die "master SKILL.md download failed"
 [ "$(sha256 "$WORK/master.md")" = "$CLAWD_MASTER_SHA256" ] || warn "Clawd master SKILL.md changed upstream since v3.14.0; using the current copy"
 mkdir -p "$WORK/plugin"
-curl -fsSL --retry 3 "$CLAWD_PLUGIN_URL" | tar -xz -C "$WORK/plugin" --strip-components 1 || die "clawd-plugin download failed"
+if ! curl -fsSL --retry 3 "$CLAWD_PLUGIN_URL" 2>/dev/null | tar -xz -C "$WORK/plugin" --strip-components 1 2>/dev/null; then
+  # The upstream plugin repo went offline (404 as of Dec 2026): use the two MIT manifests vendored in clawd/plugin-fallback/
+  [ -d "$SRC/clawd/plugin-fallback/plugins" ] || die "clawd-plugin download failed and no clawd/plugin-fallback/ in $SRC"
+  warn "clawd-plugin download failed ($CLAWD_PLUGIN_URL); using the vendored copy in clawd/plugin-fallback/"
+  rm -rf "$WORK/plugin"; mkdir -p "$WORK/plugin"; cp -R "$SRC/clawd/plugin-fallback/plugins" "$WORK/plugin/plugins"
+fi
 
 # 3. Build (adapt) into a flat staging folder, then group into category skills
 [ -f "$SRC/clawd/consolidate.py" ] && [ -f "$SRC/clawd/categories.tsv" ] || die "$SRC has no clawd/consolidate.py or clawd/categories.tsv"
