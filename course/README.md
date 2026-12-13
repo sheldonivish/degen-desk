@@ -6,6 +6,7 @@ anonymous on purpose. Do not name them anywhere (posts, cards, files, commits).
 
 | file | what it is |
 |---|---|
+| `STRATEGY_PLAYBOOK.md` | **The exact step-by-step decision procedure** the agent runs for every BTC/gold call: 4h bias, premium/discount, POI and liquidity, 15m agreement, models (break-retest, A, RIMC, G), 3m trigger, risk, stops, targets, management, checklist, publishing, self-review, cross-referenced to the desk rules 1-12. |
 | `METHODOLOGY.md` | **Start here.** The full method in our own words: risk (Module 2), market structure (3), smart money: liquidity, FVGs, order blocks, chains, flip zones, breakers, inducement, zone scorecard (4), ranges: EQ, premium/discount, deviations, volume profile, Wyckoff taps, PO3, nested ranges (5), execution and order flow: RIMC, breaks in the chain, False First Break and Golden Zone, navigation, planning, time and confirmations (6), a live-planning example, the setup catalogue, trade management and the pre-call checklist. Section numbers in brackets point to the course lesson. |
 | `../skills/btc-gold-setup-calls/RULES.md` | The 12 hard rules our own live calls added on top of the course (Oct 2026), with results by setup. |
 | `REVIEW_METHOD.md` | How a stopped call is reviewed: valid setup that lost vs analysis mistake, the checks, the template, rule promotion. |
